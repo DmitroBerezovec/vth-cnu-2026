@@ -190,4 +190,17 @@ class MatchControllerTest {
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
     }
+
+    @Test
+    @DisplayName("GIVEN match-analytics-service WHEN GET /api/v1/health THEN 200 OK and DB is UP")
+    void testHealthEndpointReturns200AndDbUp() {
+        var req = HttpRequest.GET("/api/v1/health");
+        var res = client.toBlocking().exchange(req, String.class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        assertNotNull(res.body());
+        assertTrue(res.body().contains("\"status\":\"UP\""));
+        assertTrue(res.body().contains("\"service\":\"match-analytics-service\""));
+        assertTrue(res.body().contains("\"database\":\"UP\""));
+    }
 }

@@ -41,6 +41,8 @@ import ua.cdu.edu.fotius.fspm.valorant.roster.domain.model.Roster;
 import ua.cdu.edu.fotius.fspm.valorant.roster.domain.model.RosterId;
 import ua.cdu.edu.fotius.fspm.valorant.roster.domain.model.RosterMember;
 import ua.cdu.edu.fotius.fspm.valorant.roster.domain.model.RosterStatus;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 
 @Validated
 @Controller("/api/v1")
@@ -186,22 +188,15 @@ public class RosterController {
     }
 
     @Put("/rosters/{id}/captain")
-    public HttpResponse<?> transferCaptain(
-            @NotBlank String id,
-            @Header("X-Player-Id") @NotBlank String currentUserId,
-            @Valid @Body TransferCaptainRequest req) {
-        log.info("PUT /rosters/{}/captain - currentCaptain={}, newCaptain={}", id, currentUserId, req.newCaptainId());
-        if (currentUserId.trim().equals(req.newCaptainId().trim())) {
-            log.warn("PUT /rosters/{}/captain - self-transfer attempted: {}", id, currentUserId);
-            return HttpResponse.badRequest(new ErrorDto(
-                "SELF_CAPTAIN_TRANSFER",
-                "newCaptainId must differ from the current captain ID"
-            ));
-        }
-        rosterService.transferCaptain(new RosterId(id), new PlayerId(currentUserId), new PlayerId(req.newCaptainId()));
-        log.info("PUT /rosters/{}/captain - captain transferred to {}", id, req.newCaptainId());
-        return HttpResponse.ok();
-    }
+ public HttpResponse<?> transferCaptain(
+         @NotBlank String id,
+         @Header("X-Player-Id") @NotBlank String currentUserId,
+         @Valid @Body TransferCaptainRequest req) {
+     log.info("PUT /rosters/{}/captain - currentCaptain={}, newCaptain={}", id, currentUserId, req.newCaptainId());
+     rosterService.transferCaptain(new RosterId(id), new PlayerId(currentUserId), new PlayerId(req.newCaptainId()));
+     log.info("PUT /rosters/{}/captain - captain transferred to {}", id, req.newCaptainId());
+     return HttpResponse.ok();
+ }
 
     @Post("/rosters/{id}/lock")
     public HttpResponse<Void> lockIn(@NotBlank String id, @Header("X-Player-Id") @NotBlank String currentUserId) {
@@ -241,27 +236,36 @@ public class RosterController {
         return HttpResponse.notFound(new ErrorDto("ROSTER_NOT_FOUND", ex.getMessage()));
     }
 
-    @Error(exception = DomainException.class)
-    public HttpResponse<ErrorDto> handleDomainError(HttpRequest<?> request, DomainException ex) {
-        HttpStatus status;
-        if (ex.getCode().startsWith("FORBIDDEN")) {
-            status = HttpStatus.FORBIDDEN;
-            log.warn("Domain error (forbidden): {} - {}", ex.getCode(), ex.getMessage());
-        } else if (ex.getCode().startsWith("NOT_FOUND")) {
-            status = HttpStatus.NOT_FOUND;
-            log.warn("Domain error (not found): {} - {}", ex.getCode(), ex.getMessage());
-        } else if (ex.getCode().startsWith("SLOT_OCCUPIED")) {
-            status = HttpStatus.CONFLICT;
-            log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
-        } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")) {
-            status = HttpStatus.CONFLICT;
-            log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
-        } else {
-            status = HttpStatus.BAD_REQUEST;
-            log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
-        }
-        return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
-    }
+    @Error(exception = ConstraintViolationException.class)
+ public HttpResponse<ErrorDto> handleValidationError(HttpRequest<?> request, ConstraintViolationException ex) {
+     String message = ex.getConstraintViolations().stream()
+         .map(ConstraintViolation::getMessage)
+         .findFirst()
+         .orElse("Request validation failed");
+     log.warn("Validation error on {}: {}", request.getPath(), message);
+     return HttpResponse.badRequest(new ErrorDto("VALIDATION_ERROR", message));
+ }
+
+ @Error(exception = DomainException.class)
+ public HttpResponse<ErrorDto> handleDomainError(HttpRequest<?> request, DomainException ex) {
+     HttpStatus status;
+     if (ex.getCode().startsWith("FORBIDDEN")) {
+         status = HttpStatus.FORBIDDEN;
+         log.warn("Domain error (forbidden): {} - {}", ex.getCode(), ex.getMessage());
+     } else if (ex.getCode().startsWith("NOT_FOUND")) {
+         status = HttpStatus.NOT_FOUND;
+         log.warn("Domain error (not found): {} - {}", ex.getCode(), ex.getMessage());
+     } else if (ex.getCode().startsWith("SLOT_OCCUPIED")
+             || ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")
+             || ex.getCode().startsWith("ROSTER_NOT_IN_DRAFT")) {
+         status = HttpStatus.CONFLICT;
+         log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
+     } else {
+         status = HttpStatus.BAD_REQUEST;
+         log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
+     }
+     return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
+ }
 
     private RosterResponseDto toHalResponse(Roster roster, PlayerId viewerId) {
         String id = roster.getId().value();
